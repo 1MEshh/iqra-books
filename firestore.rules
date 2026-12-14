@@ -1,0 +1,266 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — اقرأ (Iqra) Android App
+// ===============================================================
+//
+// Collection: books
+// Document ID: auto-generated or deterministic bookId
+// Fields:
+//   - title: string (required, 1..200 chars)
+//   - author: string (required, 1..150 chars)
+//   - year: int (required, 1400..2030)
+//   - genre: string (required, 1..60 chars)
+//   - coverUrl: string (required, 0..500 chars; empty or valid http/https URL)
+//   - synopsis: string (required, 0..2000 chars)
+//   - pageCount: int (required, 0..10000)
+//   - avgRating: number (required, 0..10)
+//   - ratingCount: int (required, >= 0)
+//   - reviewCount: int (required, >= 0)
+//   - languageTag: string (required, 1..10 chars)
+//   - createdByUid: string (required, 1..128 chars, immutable after create)
+//   - createdByName: string (required, 1..100 chars)
+//   - createdAt: int (>= 0) or timestamp (required, immutable after create)
+//   - updatedAt: int (>= 0) or timestamp (required)
+//
+// Collection: reviews
+// Document ID: auto-generated reviewId
+// Fields:
+//   - bookId: string (required, 1..128 chars, immutable)
+//   - bookTitle: string (required, 1..200 chars, immutable)
+//   - bookCoverUrl: string (required, 0..500 chars, empty or valid http/https URL, immutable)
+//   - userId: string (required, 1..128 chars, must match auth.uid on create, immutable)
+//   - userName: string (required, 1..100 chars, immutable)
+//   - isGuestAuthor: bool (required, immutable)
+//   - rating: int (required, 1..10)
+//   - body: string (required, 1..2000 chars)
+//   - likedBy: list of UIDs (required, size <= 500; empty on create)
+//   - createdAt: int (required, >= 0, immutable)
+//   - updatedAt: int (required, >= 0)
+//
+// Collection: userBookStates
+// Document ID: {userId}_{bookId}
+// Fields:
+//   - userId: string (required, 1..128 chars, must match auth.uid on create, immutable)
+//   - bookId: string (required, 1..128 chars, immutable)
+//   - isFavorite: bool (required)
+//   - shelf: string (required, enum: 'NONE' | 'WANT_TO_READ' | 'READING' | 'COMPLETED')
+//   - userRating: int (1..10) or null (required)
+//   - updatedAt: int (required, >= 0)
+//
+// Collection: quotes
+// Document ID: auto-generated quoteId
+// Fields:
+//   - bookId: string (required, 1..128 chars)
+//   - bookTitle: string (required, 1..200 chars)
+//   - userId: string (required, 1..128 chars, must match auth.uid on create)
+//   - userName: string (required, 1..100 chars)
+//   - text: string (required, 1..1000 chars)
+//   - pageNumber: int (required, 0..10000)
+//   - createdAt: int (required, >= 0)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalUrl(val, maxLen) {
+      return val is string &&
+             val.size() <= maxLen &&
+             (val.size() == 0 || val.matches("^https://.*") || val.matches("^http://.*"));
+    }
+
+    function isValidTimestampOrEpoch(val) {
+      return (val is int && val >= 0) || val is timestamp;
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidBook(data) {
+      let allowedFields = [
+        'title', 'author', 'year', 'genre', 'coverUrl', 'synopsis',
+        'pageCount', 'avgRating', 'ratingCount', 'reviewCount',
+        'languageTag', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             isValidString(data.title, 1, 200) &&
+             isValidString(data.author, 1, 150) &&
+             data.year is int && data.year >= 1400 && data.year <= 2030 &&
+             isValidString(data.genre, 1, 60) &&
+             isValidOptionalUrl(data.coverUrl, 500) &&
+             isValidString(data.synopsis, 0, 2000) &&
+             data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 10000 &&
+             data.avgRating is number && data.avgRating >= 0 && data.avgRating <= 10 &&
+             data.ratingCount is int && data.ratingCount >= 0 &&
+             data.reviewCount is int && data.reviewCount >= 0 &&
+             isValidString(data.languageTag, 1, 10) &&
+             isValidString(data.createdByUid, 1, 128) &&
+             isValidString(data.createdByName, 1, 100) &&
+             isValidTimestampOrEpoch(data.createdAt) &&
+             isValidTimestampOrEpoch(data.updatedAt);
+    }
+
+    function isValidReview(data) {
+      let allowedFields = [
+        'bookId', 'bookTitle', 'bookCoverUrl', 'userId', 'userName',
+        'isGuestAuthor', 'rating', 'body', 'likedBy', 'createdAt', 'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             isValidString(data.bookId, 1, 128) &&
+             isValidString(data.bookTitle, 1, 200) &&
+             isValidOptionalUrl(data.bookCoverUrl, 500) &&
+             isValidString(data.userId, 1, 128) &&
+             isValidString(data.userName, 1, 100) &&
+             data.isGuestAuthor is bool &&
+             data.rating is int && data.rating >= 1 && data.rating <= 10 &&
+             isValidString(data.body, 1, 2000) &&
+             isValidList(data.likedBy, 500) &&
+             data.createdAt is int && data.createdAt >= 0 &&
+             data.updatedAt is int && data.updatedAt >= 0;
+    }
+
+    // Ensures a non-owner can only add or remove their own UID from likedBy
+    function isValidSelfLikeToggle() {
+      let before = resource.data.likedBy;
+      let after = request.resource.data.likedBy;
+      let uid = request.auth.uid;
+      let isAddingSelf = !(uid in before) && (uid in after) &&
+                         after.size() == before.size() + 1 &&
+                         after.hasAll(before);
+      let isRemovingSelf = (uid in before) && !(uid in after) &&
+                           after.size() == before.size() - 1 &&
+                           before.hasAll(after);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy']) &&
+             (isAddingSelf || isRemovingSelf);
+    }
+
+    function isValidUserBookState(data, stateId) {
+      let allowedFields = [
+        'userId', 'bookId', 'isFavorite', 'shelf', 'userRating', 'updatedAt'
+      ];
+      let validShelves = ['NONE', 'WANT_TO_READ', 'READING', 'COMPLETED'];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             isValidString(data.userId, 1, 128) &&
+             isValidString(data.bookId, 1, 128) &&
+             stateId == data.userId + '_' + data.bookId &&
+             data.isFavorite is bool &&
+             data.shelf is string && data.shelf in validShelves &&
+             (data.userRating == null ||
+              (data.userRating is int && data.userRating >= 1 && data.userRating <= 10)) &&
+             data.updatedAt is int && data.updatedAt >= 0;
+    }
+
+    function isValidQuote(data) {
+      let allowedFields = [
+        'bookId', 'bookTitle', 'userId', 'userName', 'text', 'pageNumber', 'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             isValidString(data.bookId, 1, 128) &&
+             isValidString(data.bookTitle, 1, 200) &&
+             isValidString(data.userId, 1, 128) &&
+             isValidString(data.userName, 1, 100) &&
+             isValidString(data.text, 1, 1000) &&
+             data.pageNumber is int && data.pageNumber >= 0 && data.pageNumber <= 10000 &&
+             data.createdAt is int && data.createdAt >= 0;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Books (IT342 live CRUD demo: any authenticated user can CRUD with strict validation)
+    match /books/{bookId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+                       isValidBook(request.resource.data) &&
+                       request.resource.data.createdByUid == request.auth.uid;
+      allow update: if isAuthenticated() &&
+                       isValidBook(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt', 'createdByUid']);
+      allow delete: if isAuthenticated();
+    }
+
+    // 2. Reviews (Authenticated read; owner create/update/delete; non-owner self-like toggle only)
+    match /reviews/{reviewId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+                       isValidReview(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid &&
+                       request.resource.data.likedBy.size() == 0;
+      allow update: if isAuthenticated() &&
+                       isValidReview(request.resource.data) &&
+                       (
+                         (isOwner(resource.data.userId) &&
+                          request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['rating', 'body', 'updatedAt', 'likedBy'])) ||
+                         isValidSelfLikeToggle()
+                       );
+      allow delete: if isOwner(resource.data.userId);
+    }
+
+    // 3. User Book States (Authenticated read for community aggregates; owner-only writes)
+    match /userBookStates/{stateId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+                       isValidUserBookState(request.resource.data, stateId) &&
+                       request.resource.data.userId == request.auth.uid;
+      allow update: if isOwner(resource.data.userId) &&
+                       isValidUserBookState(request.resource.data, stateId) &&
+                       areImmutableFieldsUnchanged(['userId', 'bookId']);
+      allow delete: if isOwner(resource.data.userId);
+    }
+
+    // 4. Quotes (Authenticated read; owner create/delete; immutable after creation)
+    match /quotes/{quoteId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+                       isValidQuote(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isOwner(resource.data.userId);
+    }
+
+    // 5. Default Deny-All Fallback
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
